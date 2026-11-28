@@ -86,6 +86,7 @@ object CapsuleOverlay {
     }
 
     var miniEvent = mutableStateOf<String?>(null)
+    var miniEventSeq = mutableIntStateOf(0)
     var activeNotifPopup = mutableStateOf<NotificationEvent?>(null)
     var isCalibrating = mutableStateOf(false)
     var boundWidgetId = mutableIntStateOf(-1)
@@ -129,9 +130,15 @@ object CapsuleOverlay {
         }
     }
 
-    fun showMiniEvent(msg: String) { miniEvent.value = msg }
+    fun showMiniEvent(msg: String) {
+        miniEvent.value = msg
+        miniEventSeq.intValue += 1
+    }
 
     fun attach(s: AccessibilityService) {
+        if (view != null) detach()
+        lastBlur = false
+        lastFocusable = false
         service = s
         val wm = s.getSystemService(WindowManager::class.java)
         val maxHz = runCatching {

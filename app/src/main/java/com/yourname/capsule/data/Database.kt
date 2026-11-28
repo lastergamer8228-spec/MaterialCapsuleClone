@@ -43,7 +43,7 @@ abstract class CapsuleDatabase : RoomDatabase() {
         @Volatile private var inst: CapsuleDatabase? = null
         fun get(ctx: Context): CapsuleDatabase = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, CapsuleDatabase::class.java, "capsule.db")
-                .fallbackToDestructiveMigration().build().also { inst = it }
+                .build().also { inst = it }
         }
     }
 }

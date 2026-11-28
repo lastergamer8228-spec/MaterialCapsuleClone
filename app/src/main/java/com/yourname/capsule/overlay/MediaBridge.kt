@@ -19,6 +19,7 @@ import com.yourname.capsule.service.CapsuleNotificationListener
 
 object MediaBridge {
     private var controllers: List<MediaController> = emptyList()
+    private val registeredCallbacks = HashMap<String, Pair<MediaController, MediaController.Callback>>()
     var nowPlaying: MutableState<TrackInfo?> = mutableStateOf(null)
     var excludedApps: Set<String> = emptySet()
 
@@ -43,16 +44,27 @@ object MediaBridge {
         }
     }
 
+    fun destroy() {
+        registeredCallbacks.values.forEach { (ctrl, cb) ->
+            runCatching { ctrl.unregisterCallback(cb) }
+        }
+        registeredCallbacks.clear()
+        controllers = emptyList()
+    }
+
     fun init(ctx: Context) {
+        destroy()
         val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
         val listenerComponent = ComponentName(ctx, CapsuleNotificationListener::class.java)
         try {
             controllers = msm.getActiveSessions(listenerComponent).filterNot { excludedApps.contains(it.packageName) }
             controllers.forEach { c ->
-                c.registerCallback(object : MediaController.Callback() {
+                val cb = object : MediaController.Callback() {
                     override fun onPlaybackStateChanged(state: PlaybackState?) { refresh(c) }
                     override fun onMetadataChanged(md: MediaMetadata?) { refresh(c) }
-                })
+                }
+                c.registerCallback(cb)
+                registeredCallbacks[c.packageName] = c to cb
                 refresh(c)
             }
             if (controllers.isEmpty()) nowPlaying.value = null
@@ -127,8 +139,10 @@ object MediaBridge {
         val id = CapsuleOverlay.torchCameraId ?: cam.cameraIdList.firstOrNull {
             cam.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         } ?: return
-        CapsuleOverlay.torchOn.value = !CapsuleOverlay.torchOn.value
-        runCatching { cam.setTorchMode(id, CapsuleOverlay.torchOn.value) }
+        val next = !CapsuleOverlay.torchOn.value
+        runCatching { cam.setTorchMode(id, next) }.onSuccess {
+            CapsuleOverlay.torchOn.value = next
+        }
     }
 
     fun setTorchStrength(level: Int) {

@@ -47,7 +47,13 @@ class WidgetPickerActivity : Activity() {
         val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, allocatedId)
         }
-        startActivityForResult(pickIntent, 101)
+        try {
+            startActivityForResult(pickIntent, 101)
+        } catch (_: SecurityException) {
+            if (allocatedId != -1) WidgetHost.host?.deleteAppWidgetId(allocatedId)
+            android.widget.Toast.makeText(this, "Widget picker blocked (missing BIND_APPWIDGET permission)", android.widget.Toast.LENGTH_SHORT).show()
+            finish()
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -61,7 +67,13 @@ class WidgetPickerActivity : Activity() {
                     component = info.configure
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
                 }
-                startActivityForResult(cfg, 102)
+                try {
+                    startActivityForResult(cfg, 102)
+                } catch (_: SecurityException) {
+                    if (widgetId != -1) WidgetHost.host?.deleteAppWidgetId(widgetId)
+                    android.widget.Toast.makeText(this, "Widget configuration blocked by system", android.widget.Toast.LENGTH_SHORT).show()
+                    finish()
+                }
             } else {
                 CapsuleOverlay.boundWidgetId.value = widgetId
                 finish()

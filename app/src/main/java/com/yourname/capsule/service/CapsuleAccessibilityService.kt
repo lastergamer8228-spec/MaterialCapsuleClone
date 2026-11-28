@@ -47,6 +47,8 @@ class CapsuleAccessibilityService : AccessibilityService(), LifecycleOwner, View
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
+        MediaBridge.destroy()
+        CallMonitor.unregister()
         CapsuleOverlay.detach()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         store.clear()

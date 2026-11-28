@@ -43,6 +43,8 @@ class SystemEventsReceiver : Service() {
     private var lastRot: Int? = null
     private var lastBrightMode: Int? = null
     private var lastLowWarned = false
+    private var activeWifiNetwork: Network? = null
+    private var lastWifiConnected: Boolean? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var camMgr: CameraManager? = null
@@ -50,8 +52,10 @@ class SystemEventsReceiver : Service() {
 
     private val torchCb = object : CameraManager.TorchCallback() {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
-            CapsuleOverlay.torchOn.value = enabled
-            CapsuleOverlay.torchCameraId = cameraId
+            if (enabled || CapsuleOverlay.torchCameraId == null || CapsuleOverlay.torchCameraId == cameraId) {
+                CapsuleOverlay.torchOn.value = enabled
+                CapsuleOverlay.torchCameraId = cameraId
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 runCatching {
                     val max = camMgr?.getCameraCharacteristics(cameraId)
@@ -61,8 +65,16 @@ class SystemEventsReceiver : Service() {
             }
         }
 
+        override fun onTorchModeUnavailable(cameraId: String) {
+            if (CapsuleOverlay.torchCameraId == null || CapsuleOverlay.torchCameraId == cameraId) {
+                CapsuleOverlay.torchOn.value = false
+            }
+        }
+
         override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
-            CapsuleOverlay.torchStrength.intValue = newStrengthLevel
+            if (CapsuleOverlay.torchCameraId == null || CapsuleOverlay.torchCameraId == cameraId) {
+                CapsuleOverlay.torchStrength.intValue = newStrengthLevel
+            }
         }
     }
 
@@ -72,12 +84,22 @@ class SystemEventsReceiver : Service() {
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
                 emit("VPN_ON", "🔒 VPN connected")
             } else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
-                emit("WIFI_CONNECTED", "📶 Wi-Fi connected")
+                activeWifiNetwork = network
+                if (lastWifiConnected != true) {
+                    lastWifiConnected = true
+                    emit("WIFI_CONNECTED", "📶 Wi-Fi connected")
+                }
             }
         }
 
         override fun onLost(network: Network) {
-            emit("WIFI_DISCONNECTED", "📶 Wi-Fi disconnected")
+            if (network == activeWifiNetwork) {
+                activeWifiNetwork = null
+                if (lastWifiConnected != false) {
+                    lastWifiConnected = false
+                    emit("WIFI_DISCONNECTED", "📶 Wi-Fi disconnected")
+                }
+            }
         }
     }
 
@@ -134,8 +156,16 @@ class SystemEventsReceiver : Service() {
                     Intent.ACTION_POWER_CONNECTED -> emit("CHARGING_STARTED", "⚡ ${CapsuleOverlay.chargeType.value} • ${CapsuleOverlay.chargePercent.intValue}%")
                     Intent.ACTION_POWER_DISCONNECTED -> emit("CHARGING_STOPPED", "🔌 Charging stopped")
                     WifiManager.WIFI_STATE_CHANGED_ACTION -> {
-                        val on = i.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1) == WifiManager.WIFI_STATE_ENABLED
-                        emit(if (on) "WIFI_CONNECTED" else "WIFI_DISCONNECTED", if (on) "📶 Wi-Fi on" else "📶 Wi-Fi off")
+                        val state = i.getIntExtra(WifiManager.EXTRA_WIFI_STATE, -1)
+                        if (state == WifiManager.WIFI_STATE_DISABLED) {
+                            activeWifiNetwork = null
+                            if (!isInitialStickyBroadcast && lastWifiConnected != false) {
+                                lastWifiConnected = false
+                                emit("WIFI_DISCONNECTED", "📶 Wi-Fi disconnected")
+                            } else {
+                                lastWifiConnected = false
+                            }
+                        }
                     }
                     BluetoothAdapter.ACTION_STATE_CHANGED -> {
                         val st = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
@@ -218,7 +248,12 @@ class SystemEventsReceiver : Service() {
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_CONFIGURATION_CHANGED)
         }
-        registerReceiver(receiver, filter, RECEIVER_EXPORTED)
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            receiver,
+            filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
         runCatching { camMgr?.registerTorchCallback(torchCb, mainHandler) }
         runCatching { connMgr?.registerDefaultNetworkCallback(netCb) }
         runCatching {
