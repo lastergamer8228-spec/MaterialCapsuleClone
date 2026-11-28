@@ -150,41 +150,7 @@ fun CapsuleRoot() {
     }
 
     val motion = rememberMotion(settings)
-
-    // Breathing expand/collapse anchored directly under the capsule (TransformOrigin(0.5f, 0f))
-    val panelEnter = if (motion.reduce) {
-        fadeIn(tween(80))
-    } else {
-        val contentReveal = when (settings.contentAnim) {
-            "NONE" -> EnterTransition.None
-            "SLIDE" -> slideInVertically(animationSpec = motion.enterSpring()) { -it / 4 } + fadeIn(tween(motion.fadeInMs))
-            "SCALE" -> scaleIn(initialScale = 0.72f, transformOrigin = TransformOrigin(0.5f, 0f), animationSpec = motion.enterSpring()) + fadeIn(tween(motion.fadeInMs))
-            else -> fadeIn(tween(motion.fadeInMs, easing = FastOutSlowInEasing))
-        }
-        val sizeSpec: FiniteAnimationSpec<IntSize> = motion.enterSpring()
-        val scaleSpec: FiniteAnimationSpec<Float> = motion.enterSpring()
-        contentReveal +
-            expandVertically(expandFrom = Alignment.Top, animationSpec = sizeSpec) +
-            scaleIn(
-                initialScale = if (motion.isFruit) 0.56f else 0.64f,
-                transformOrigin = TransformOrigin(0.5f, 0f),
-                animationSpec = scaleSpec
-            )
-    }
-
-    val panelExit = if (motion.reduce) {
-        fadeOut(tween(75))
-    } else {
-        val collapseEasing = CubicBezierEasing(0.32f, 0f, 0.2f, 1f)
-        val outMs = motion.fadeOutMs
-        fadeOut(tween((outMs * 0.85f).toInt().coerceAtLeast(60), easing = collapseEasing)) +
-            shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(outMs, easing = collapseEasing)) +
-            scaleOut(
-                targetScale = 0.62f,
-                transformOrigin = TransformOrigin(0.5f, 0f),
-                animationSpec = tween(outMs, easing = collapseEasing)
-            )
-    }
+    val collapseEase = CubicBezierEasing(0.32f, 0f, 0.2f, 1f)
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -202,7 +168,7 @@ fun CapsuleRoot() {
             timeProvider = { timeSecState.floatValue }
         )
 
-        // Mini Events (Wi-Fi, Bluetooth, Charging, etc.) — latest only, graceful fade + shrink after 2.6s
+        // Mini Events (Wi-Fi, Bluetooth, Charging, etc.) — single GPU-driven transition (no per-frame WindowManager relayout)
         val curMini = CapsuleOverlay.miniEvent.value
         val curMiniSeq by CapsuleOverlay.miniEventSeq
         var lastMiniMsg by remember { mutableStateOf("") }
@@ -216,42 +182,48 @@ fun CapsuleRoot() {
             }
         }
 
-        val miniEnter = if (motion.reduce) {
-            fadeIn(tween(80))
-        } else {
-            val sizeSpec: FiniteAnimationSpec<IntSize> = motion.enterSpring()
-            val scaleSpec: FiniteAnimationSpec<Float> = motion.enterSpring()
-            fadeIn(tween(motion.fadeInMs, easing = FastOutSlowInEasing)) +
-                expandVertically(expandFrom = Alignment.Top, animationSpec = sizeSpec) +
-                scaleIn(
-                    initialScale = if (motion.isFruit) 0.56f else 0.70f,
-                    transformOrigin = TransformOrigin(0.5f, 0f),
-                    animationSpec = scaleSpec
+        val miniVisible = curMini != null && expanded == null
+        val miniTransition = updateTransition(targetState = miniVisible, label = "miniEventTransition")
+        val miniAlpha by miniTransition.animateFloat(
+            transitionSpec = {
+                if (targetState) tween(motion.fadeInMs, easing = FastOutSlowInEasing)
+                else tween((220 * motion.durMult).toInt().coerceIn(80, 380), easing = collapseEase)
+            },
+            label = "miniAlpha"
+        ) { if (it) 1f else 0f }
+        val miniScaleX by miniTransition.animateFloat(
+            transitionSpec = {
+                if (motion.reduce) tween(75)
+                else if (targetState) spring(
+                    dampingRatio = if (motion.isFruit) 0.96f else motion.damping,
+                    stiffness = (if (motion.isFruit) 390f else 430f) / motion.durMult
                 )
-        }
-        val miniExit = if (motion.reduce) {
-            fadeOut(tween(75))
-        } else {
-            val outMs = (240 * motion.durMult).toInt().coerceIn(120, 420)
-            val exitEase = CubicBezierEasing(0.32f, 0f, 0.2f, 1f)
-            fadeOut(tween(outMs, easing = exitEase)) +
-                shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(outMs, easing = exitEase)) +
-                scaleOut(
-                    targetScale = 0.68f,
-                    transformOrigin = TransformOrigin(0.5f, 0f),
-                    animationSpec = tween(outMs, easing = exitEase)
+                else tween((220 * motion.durMult).toInt().coerceIn(80, 380), easing = collapseEase)
+            },
+            label = "miniScaleX"
+        ) { if (it) 1f else if (motion.isFruit) 0.72f else 0.76f }
+        val miniScaleY by miniTransition.animateFloat(
+            transitionSpec = {
+                if (motion.reduce) tween(75)
+                else if (targetState) spring(
+                    dampingRatio = if (motion.isFruit) 0.96f else motion.damping,
+                    stiffness = (if (motion.isFruit) 330f else 430f) / motion.durMult
                 )
-        }
+                else tween((220 * motion.durMult).toInt().coerceIn(80, 380), easing = collapseEase)
+            },
+            label = "miniScaleY"
+        ) { if (it) 1f else if (motion.isFruit) 0.62f else 0.76f }
 
-        AnimatedVisibility(
-            visible = curMini != null && expanded == null,
-            enter = miniEnter,
-            exit = miniExit
-        ) {
+        if (miniTransition.currentState || miniTransition.targetState) {
             Box(
                 modifier = Modifier
                     .padding(top = 6.dp)
-                    .animateContentSize(animationSpec = motion.morphSpring())
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        alpha = miniAlpha
+                        scaleX = miniScaleX
+                        scaleY = miniScaleY
+                    }
                     .clip(miniShape)
                     .let { CapsuleShaders.apply(it, settings.glassEffect) { timeSecState.floatValue } }
                     .background(Color(settings.nightBgColor).copy(alpha = 1f))
@@ -273,7 +245,7 @@ fun CapsuleRoot() {
                 AnimatedContent(
                     targetState = lastMiniMsg,
                     transitionSpec = {
-                        (fadeIn(tween(140)) + scaleIn(initialScale = 0.92f)) togetherWith fadeOut(tween(90))
+                        fadeIn(tween(140)) togetherWith fadeOut(tween(90))
                     },
                     label = "miniEventMsg"
                 ) { msg ->
@@ -290,37 +262,60 @@ fun CapsuleRoot() {
             }
         }
 
-        // Expanded Card Panel with retained state so exit never blanks/flickers
+        // Expanded Card Panel — single GPU-driven transition anchored under the capsule (zero relayout stutter)
         val expandedCardState = expanded
         var lastExpandedCard by remember { mutableStateOf<CardType?>(null) }
         if (expandedCardState != null) lastExpandedCard = expandedCardState
-        var panelOpened by remember { mutableStateOf(false) }
-        LaunchedEffect(expandedCardState) {
-            panelOpened = expandedCardState != null
-        }
 
-        AnimatedVisibility(
-            visible = expandedCardState != null,
-            enter = panelEnter,
-            exit = panelExit
-        ) {
+        val panelTransition = updateTransition(targetState = expandedCardState != null, label = "panelTransition")
+        val panelAlpha by panelTransition.animateFloat(
+            transitionSpec = {
+                if (targetState) tween(motion.fadeInMs, easing = FastOutSlowInEasing)
+                else tween(motion.fadeOutMs, easing = collapseEase)
+            },
+            label = "panelAlpha"
+        ) { if (it) 1f else 0f }
+        val panelScaleX by panelTransition.animateFloat(
+            transitionSpec = {
+                if (motion.reduce) tween(75)
+                else if (targetState) spring(
+                    dampingRatio = if (motion.isFruit) 0.96f else motion.damping,
+                    stiffness = (if (motion.isFruit) 390f else 430f) / motion.durMult
+                )
+                else tween(motion.fadeOutMs, easing = collapseEase)
+            },
+            label = "panelScaleX"
+        ) { if (it) 1f else if (motion.isFruit) 0.80f else 0.72f }
+        val panelScaleY by panelTransition.animateFloat(
+            transitionSpec = {
+                if (motion.reduce) tween(75)
+                else if (targetState) spring(
+                    dampingRatio = if (motion.isFruit) 0.96f else motion.damping,
+                    stiffness = (if (motion.isFruit) 320f else 430f) / motion.durMult
+                )
+                else tween(motion.fadeOutMs, easing = collapseEase)
+            },
+            label = "panelScaleY"
+        ) { if (it) 1f else if (motion.isFruit) 0.56f else 0.72f }
+        val panelTransY by panelTransition.animateFloat(
+            transitionSpec = {
+                if (motion.reduce) tween(75)
+                else if (targetState) motion.enterSpring()
+                else tween(motion.fadeOutMs, easing = collapseEase)
+            },
+            label = "panelTransY"
+        ) { if (it) 0f else if (settings.contentAnim == "SLIDE") -28f else -10f }
+
+        if (panelTransition.currentState || panelTransition.targetState) {
             val cardToRender = expandedCardState ?: lastExpandedCard
             if (cardToRender != null) {
-                val stretchX by animateFloatAsState(
-                    targetValue = if (panelOpened) 1f else 0.80f,
-                    animationSpec = motion.enterSpring(),
-                    label = "panelStretchX"
-                )
-                val stretchY by animateFloatAsState(
-                    targetValue = if (panelOpened) 1f else if (motion.isFruit) 0.54f else 0.72f,
-                    animationSpec = motion.enterSpring(),
-                    label = "panelStretchY"
-                )
                 Box(
                     modifier = Modifier.graphicsLayer {
                         transformOrigin = TransformOrigin(0.5f, 0f)
-                        scaleX = if (motion.isFruit && !motion.reduce) stretchX else 1f
-                        scaleY = if (motion.isFruit && !motion.reduce) stretchY else 1f
+                        alpha = panelAlpha
+                        scaleX = panelScaleX
+                        scaleY = panelScaleY
+                        translationY = panelTransY
                     }
                 ) {
                     ExpandedCardPanel(
@@ -457,53 +452,36 @@ private fun MiniCapsule(
         else -> Color(settings.outlineColor).copy(alpha = settings.outlineAlpha.coerceIn(0f, 1f))
     }
 
-    // Continuous Fruit (no-bounce squash-stretch) vs Robot (bouncy spring) surface transitions
-    val pillEnter = if (motion.reduce) {
-        fadeIn(tween(80))
-    } else {
-        val scaleSpec: FiniteAnimationSpec<Float> = motion.enterSpring()
-        fadeIn(tween(motion.fadeInMs, easing = FastOutSlowInEasing)) +
-            scaleIn(
-                initialScale = if (motion.isFruit) 0.48f else 0.68f,
-                transformOrigin = TransformOrigin(0.5f, 0.5f),
-                animationSpec = scaleSpec
+    val pillTransition = updateTransition(targetState = surfaceVisible, label = "pillTransition")
+    val pillAlpha by pillTransition.animateFloat(
+        transitionSpec = {
+            if (targetState) tween(motion.fadeInMs, easing = FastOutSlowInEasing)
+            else tween(motion.fadeOutMs, easing = CubicBezierEasing(0.32f, 0f, 0.2f, 1f))
+        },
+        label = "pillAlpha"
+    ) { if (it) 1f else 0f }
+    val pillScaleX by pillTransition.animateFloat(
+        transitionSpec = {
+            if (motion.reduce) tween(75)
+            else if (targetState) spring(
+                dampingRatio = if (motion.isFruit) 0.96f else motion.damping,
+                stiffness = (if (motion.isFruit) 390f else 430f) / motion.durMult
             )
-    }
-    val pillExit = if (motion.reduce) {
-        fadeOut(tween(75))
-    } else {
-        val exitEase = CubicBezierEasing(0.32f, 0f, 0.2f, 1f)
-        fadeOut(tween(motion.fadeOutMs, easing = exitEase)) +
-            scaleOut(
-                targetScale = if (motion.isFruit) 0.45f else 0.62f,
-                transformOrigin = TransformOrigin(0.5f, 0.5f),
-                animationSpec = tween(motion.fadeOutMs, easing = exitEase)
+            else tween(motion.fadeOutMs, easing = CubicBezierEasing(0.32f, 0f, 0.2f, 1f))
+        },
+        label = "pillScaleX"
+    ) { if (it) 1f else if (motion.isFruit) 0.56f else 0.68f }
+    val pillScaleY by pillTransition.animateFloat(
+        transitionSpec = {
+            if (motion.reduce) tween(75)
+            else if (targetState) spring(
+                dampingRatio = if (motion.isFruit) 0.96f else motion.damping,
+                stiffness = (if (motion.isFruit) 330f else 430f) / motion.durMult
             )
-    }
-
-    // Asymmetric Fruit squash-stretch (width expands smoothly before/slightly faster than height settle)
-    val surfaceKey = when (activeKind) {
-        MiniSurfaceKind.CALL -> "call"
-        MiniSurfaceKind.NOTIF -> activeNotif?.key ?: "notif"
-        MiniSurfaceKind.CALIBRATING -> "calib"
-        MiniSurfaceKind.PILL -> "pill_${activeType?.name ?: "always"}"
-    }
-    val squashX = remember(surfaceKey) { Animatable(if (motion.reduce || !motion.isFruit || !surfaceVisible) 1f else 0.72f) }
-    val squashY = remember(surfaceKey) { Animatable(if (motion.reduce || !motion.isFruit || !surfaceVisible) 1f else 0.88f) }
-    LaunchedEffect(surfaceKey, surfaceVisible) {
-        if (surfaceVisible && motion.isFruit && !motion.reduce) {
-            squashX.animateTo(1f, spring(dampingRatio = 0.96f, stiffness = 380f / motion.durMult))
-        } else {
-            squashX.snapTo(1f)
-        }
-    }
-    LaunchedEffect(surfaceKey, surfaceVisible) {
-        if (surfaceVisible && motion.isFruit && !motion.reduce) {
-            squashY.animateTo(1f, spring(dampingRatio = 0.96f, stiffness = 320f / motion.durMult))
-        } else {
-            squashY.snapTo(1f)
-        }
-    }
+            else tween(motion.fadeOutMs, easing = CubicBezierEasing(0.32f, 0f, 0.2f, 1f))
+        },
+        label = "pillScaleY"
+    ) { if (it) 1f else if (motion.isFruit) 0.48f else 0.68f }
 
     // Compact toggle smooth width animation
     val animatedPillMinW by animateDpAsState(
@@ -539,21 +517,14 @@ private fun MiniCapsule(
                     )
                 }
 
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = surfaceVisible,
-                    enter = pillEnter,
-                    exit = pillExit
-                ) {
+                if (pillTransition.currentState || pillTransition.targetState) {
                     Box(
-                        modifier = Modifier
-                            .animateContentSize(animationSpec = motion.morphSpring())
-                            .graphicsLayer {
-                                transformOrigin = TransformOrigin(0.5f, 0.5f)
-                                if (motion.isFruit && !motion.reduce) {
-                                    scaleX = squashX.value
-                                    scaleY = squashY.value
-                                }
-                            }
+                        modifier = Modifier.graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            alpha = pillAlpha
+                            scaleX = pillScaleX
+                            scaleY = pillScaleY
+                        }
                     ) {
                         when (activeKind) {
                             MiniSurfaceKind.CALL -> {
