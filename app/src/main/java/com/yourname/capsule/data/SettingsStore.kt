@@ -10,14 +10,14 @@ import org.json.JSONObject
 private val Context.store by preferencesDataStore("capsule_settings")
 
 data class CapsuleSettings(
-    // Portrait Profile
+    // Portrait Profile (tuned for center punch-hole displays like Nothing Phone 2a)
     val capsuleX: Float = 0.5f,
-    val capsuleY: Float = 0.02f,
-    val widthDp: Float = 200f,
-    val heightDp: Float = 40f,
-    val cornerRadius: Float = 30f,
+    val capsuleY: Float = 0.0072f,
+    val widthDp: Float = 210f,
+    val heightDp: Float = 34f,
+    val cornerRadius: Float = 24f,
     val useCustomRadius: Boolean = true,
-    val cameraSizeDp: Float = 28f,
+    val cameraSizeDp: Float = 24f,
     val scale: Float = 1.0f,
     val scaleAlignment: String = "CENTER", // TOP, CENTER, BOTTOM
 

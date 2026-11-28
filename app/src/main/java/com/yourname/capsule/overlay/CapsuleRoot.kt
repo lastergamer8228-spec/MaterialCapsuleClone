@@ -414,13 +414,40 @@ private fun MiniCapsule(
     val camDp = if (isLandscape) settings.landCameraSizeDp else settings.cameraSizeDp
     val sc = if (isLandscape) settings.landScale else settings.scale
 
-    val xOffsetDp = ((cx - 0.5f) * (screenWidthDp - camDp)).dp
-    val baseY = if (settings.capsuleMode == "INDEPENDENT") (cy * screenHeightDp + 24f) else (cy * screenHeightDp)
-    val yOffsetDp = baseY.coerceAtLeast(2f).dp
     val scaledW = (if (settings.smallerMode) wDp * 0.78f else wDp) * sc
     val scaledH = (if (settings.smallerMode) hDp * 0.85f else hDp) * sc
     val effectiveRadius = if (settings.useCustomRadius) rDp else (scaledH / 2f)
     val ctx = LocalContext.current
+    val hostView = LocalView.current
+    val density = hostView.resources.displayMetrics.density.coerceAtLeast(1f)
+    val cutoutTopRect = remember(isLandscape, hostView) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            hostView.rootWindowInsets?.displayCutout?.boundingRectTop
+        } else null
+    }
+    val hasValidCutout = cutoutTopRect != null && !cutoutTopRect.isEmpty
+
+    // Auto-align to physical DisplayCutout before manual calibration; honor custom calibration afterwards
+    val autoCenterXPx = if (hasValidCutout) cutoutTopRect!!.exactCenterX() else (screenWidthDp * density * 0.5f)
+    val autoXOffsetDp = ((autoCenterXPx / density) - (screenWidthDp * 0.5f)).dp
+    val xOffsetDp = if (!isLandscape && !settings.hasCompletedCalibration && settings.capsuleMode == "PART_OF_CAMERA" && hasValidCutout) {
+        autoXOffsetDp
+    } else {
+        ((cx - 0.5f) * (screenWidthDp - camDp)).dp
+    }
+
+    val cutoutCenterYDp = if (hasValidCutout) (cutoutTopRect!!.exactCenterY() / density) else 23.7f
+    val autoYOffsetDp = (cutoutCenterYDp - (scaledH / 2f)).coerceAtLeast(2f)
+    val baseY = if (!isLandscape && !settings.hasCompletedCalibration && settings.capsuleMode == "PART_OF_CAMERA" && hasValidCutout) {
+        autoYOffsetDp
+    } else if (settings.capsuleMode == "INDEPENDENT") {
+        (cy * screenHeightDp + 24f)
+    } else {
+        (cy * screenHeightDp)
+    }
+    val yOffsetDp = baseY.coerceAtLeast(2f).dp
+    val isCenterCamera = !isLandscape && settings.capsuleMode == "PART_OF_CAMERA" &&
+        (cx in 0.35f..0.65f)
 
     val activeKind = currentSurfaceKind ?: retainedSurface
     val isPopupOrCall = activeKind == MiniSurfaceKind.NOTIF || activeKind == MiniSurfaceKind.CALL
@@ -485,12 +512,14 @@ private fun MiniCapsule(
 
     // Compact toggle smooth width animation
     val animatedPillMinW by animateDpAsState(
-        targetValue = if (compactState) 54.dp else 120.dp,
+        targetValue = if (compactState) (if (isCenterCamera) camDp.dp + 42.dp else 54.dp)
+        else (if (isCenterCamera) (camDp + 128f).dp else 120.dp),
         animationSpec = motion.morphSpring(),
         label = "pillMinW"
     )
     val animatedPillMaxW by animateDpAsState(
-        targetValue = if (compactState) 68.dp else scaledW.dp.coerceAtLeast(140.dp),
+        targetValue = if (compactState) (if (isCenterCamera) camDp.dp + 54.dp else 68.dp)
+        else scaledW.dp.coerceAtLeast(if (isCenterCamera) 196.dp else 140.dp),
         animationSpec = motion.morphSpring(),
         label = "pillMaxW"
     )
@@ -566,7 +595,12 @@ private fun MiniCapsule(
                                             .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.11f), Color.Transparent)))
                                     )
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                                        modifier = Modifier.padding(
+                                            start = 14.dp,
+                                            end = 14.dp,
+                                            top = if (isCenterCamera) (camDp * 0.6f).dp.coerceAtLeast(12.dp) else 11.dp,
+                                            bottom = 11.dp
+                                        ),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
@@ -720,7 +754,12 @@ private fun MiniCapsule(
                                         label = "notifContent"
                                     ) { _ ->
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            modifier = Modifier.padding(
+                                                start = 10.dp,
+                                                end = 10.dp,
+                                                top = if (isCenterCamera) (camDp * 0.55f).dp.coerceAtLeast(10.dp) else 7.dp,
+                                                bottom = 7.dp
+                                            ),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(9.dp)
                                         ) {
@@ -823,29 +862,51 @@ private fun MiniCapsule(
                                         label = "pillContent"
                                     ) { (cardKind, isCompact) ->
                                         val iconVec = cardVectorIcon(cardKind)
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = if (isCompact) 12.dp else 18.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            if (isCompact) {
+                                        val label = when (cardKind) {
+                                            CardType.CALL -> CapsuleOverlay.callEvent.value?.caller ?: "Incoming call"
+                                            CardType.TIMER -> CapsuleOverlay.clockTimerEvent.value?.timeText ?: "Timer"
+                                            CardType.CHARGING -> "${CapsuleOverlay.chargePercent.intValue}%"
+                                            CardType.FLASHLIGHT -> "Torch"
+                                            CardType.PROGRESS -> {
+                                                val p = CapsuleOverlay.progressInfo.value
+                                                p?.title?.ifBlank { "${p.pct}%" } ?: "Loading"
+                                            }
+                                            CardType.NOTIFICATIONS -> "${CapsuleOverlay.notifications.size} new"
+                                            CardType.MEDIA -> MediaBridge.nowPlaying.value?.title ?: "Media"
+                                            null -> "Capsule"
+                                            else -> cardKind.name
+                                        }
+                                        if (isCenterCamera) {
+                                            // Center punch-hole split: icon on left | camera cutout bridge | status on right
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
                                                 Icon(iconVec, null, tint = popupAccent, modifier = Modifier.size(16.dp))
-                                            } else {
-                                                val label = when (cardKind) {
-                                                    CardType.CALL -> CapsuleOverlay.callEvent.value?.caller ?: "Incoming call"
-                                                    CardType.TIMER -> CapsuleOverlay.clockTimerEvent.value?.timeText ?: "Timer"
-                                                    CardType.CHARGING -> "${CapsuleOverlay.chargePercent.intValue}%"
-                                                    CardType.FLASHLIGHT -> "Flashlight"
-                                                    CardType.PROGRESS -> {
-                                                        val p = CapsuleOverlay.progressInfo.value
-                                                        p?.title?.ifBlank { "Downloading ${p.pct}%" } ?: "Downloading"
-                                                    }
-                                                    CardType.NOTIFICATIONS -> "${CapsuleOverlay.notifications.size} new"
-                                                    CardType.MEDIA -> MediaBridge.nowPlaying.value?.title ?: "Media"
-                                                    null -> "Capsule"
-                                                    else -> cardKind.name
+                                                Spacer(Modifier.width((camDp + 8f).dp))
+                                                if (!isCompact) {
+                                                    Text(
+                                                        label,
+                                                        color = Color.White,
+                                                        fontSize = 12.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.widthIn(max = 88.dp)
+                                                    )
                                                 }
-                                                IconText(iconVec, label, popupAccent)
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = if (isCompact) 12.dp else 18.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.Center
+                                            ) {
+                                                if (isCompact) {
+                                                    Icon(iconVec, null, tint = popupAccent, modifier = Modifier.size(16.dp))
+                                                } else {
+                                                    IconText(iconVec, label, popupAccent)
+                                                }
                                             }
                                         }
                                     }
