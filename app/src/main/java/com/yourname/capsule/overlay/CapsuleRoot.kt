@@ -464,14 +464,26 @@ private fun MiniCapsule(
         if (activeKind == MiniSurfaceKind.NOTIF && settings.notifUseCustomColors) settings.notifBgColor
         else if (isNight) settings.nightBgColor else settings.dayBgColor
     )
+    val wallpaperAccent = remember(ctx) { dynamicDarkColorScheme(ctx).primary }
+    val mediaTrack = MediaBridge.nowPlaying.value
+    val dynamicAccent = if (mediaTrack != null && settings.playerUseCoverColors) {
+        Color(mediaTrack.dominantColor)
+    } else {
+        wallpaperAccent
+    }
+    val animatedChargePct by animateIntAsState(
+        targetValue = CapsuleOverlay.chargePercent.intValue,
+        animationSpec = tween(320, easing = FastOutSlowInEasing),
+        label = "chargePct"
+    )
     val bgCol = if (isPopupOrCall) rawBg.copy(alpha = 1f) else rawBg
     val popupAccent = if (activeKind == MiniSurfaceKind.NOTIF && settings.notifUseCustomColors) Color(settings.notifAccentColor)
     else if (activeKind == MiniSurfaceKind.NOTIF && activeNotif != null) Color(activeNotif.accentColor)
-    else Color(0xFFD0BCFF)
+    else dynamicAccent
     val effectColor = when (settings.entryAnimColorSource) {
         "WHITE" -> Color.White
-        "DYNAMIC" -> Color(MediaBridge.nowPlaying.value?.dominantColor ?: popupAccent.hashCode()).takeIf { activeKind != MiniSurfaceKind.NOTIF } ?: popupAccent
-        else -> Color(0xFFD0BCFF)
+        "DYNAMIC" -> Color(mediaTrack?.dominantColor ?: popupAccent.hashCode()).takeIf { activeKind != MiniSurfaceKind.NOTIF } ?: popupAccent
+        else -> wallpaperAccent
     }
     val borderCol = when {
         activeKind == MiniSurfaceKind.NOTIF && settings.notifGlowEffect -> popupAccent.copy(alpha = 0.28f)
@@ -834,6 +846,7 @@ private fun MiniCapsule(
                                         .widthIn(min = animatedPillMinW, max = animatedPillMaxW)
                                         .heightIn(min = scaledH.dp)
                                         .alpha(settings.alwaysOnOpacity / 100f)
+                                        .let { if (settings.shadowEnabled) it.shadow(10.dp, pillShape) else it }
                                         .clip(pillShape)
                                         .let { CapsuleShaders.apply(it, settings.glassEffect, timeProvider) }
                                         .background(bgCol)
@@ -865,7 +878,7 @@ private fun MiniCapsule(
                                         val label = when (cardKind) {
                                             CardType.CALL -> CapsuleOverlay.callEvent.value?.caller ?: "Incoming call"
                                             CardType.TIMER -> CapsuleOverlay.clockTimerEvent.value?.timeText ?: "Timer"
-                                            CardType.CHARGING -> "${CapsuleOverlay.chargePercent.intValue}%"
+                                            CardType.CHARGING -> "${animatedChargePct}%"
                                             CardType.FLASHLIGHT -> "Torch"
                                             CardType.PROGRESS -> {
                                                 val p = CapsuleOverlay.progressInfo.value

@@ -64,6 +64,14 @@ class MainActivity : ComponentActivity() {
                 "DARK", "OLED" -> true
                 else -> isSystemInDarkTheme()
             }
+            LaunchedEffect(isDark, settings.appTheme) {
+                val winColor = when {
+                    settings.appTheme == "OLED" -> android.graphics.Color.BLACK
+                    isDark -> 0xFF111115.toInt()
+                    else -> 0xFFF8F7FC.toInt()
+                }
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(winColor))
+            }
             val scheme = when {
                 settings.appTheme == "OLED" -> darkColorScheme(
                     background = Color.Black,

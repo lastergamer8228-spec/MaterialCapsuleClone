@@ -73,6 +73,14 @@ fun ExpandedCardPanel(
     onCollapse: () -> Unit
 ) {
     val ctx = LocalContext.current
+    val wallpaperAccent = remember(ctx) { dynamicDarkColorScheme(ctx).primary }
+    val mediaTrack = MediaBridge.nowPlaying.value
+    val cardAccent = if (mediaTrack != null && settings.playerUseCoverColors) Color(mediaTrack.dominantColor) else wallpaperAccent
+    val animChargePct by androidx.compose.animation.core.animateIntAsState(
+        targetValue = CapsuleOverlay.chargePercent.intValue,
+        animationSpec = tween(320),
+        label = "cardChargePct"
+    )
     val isNight = isSystemInDarkTheme()
     val bgCol = Color(
         if (cardType == CardType.NOTIFICATIONS && settings.notifUseCustomColors) settings.notifBgColor
@@ -149,13 +157,13 @@ fun ExpandedCardPanel(
                 if (p != null) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(p.title.ifBlank { "Downloading" }, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${p.pct}%", color = Color(0xFFD0BCFF), fontWeight = FontWeight.Bold)
+                        Text("${p.pct}%", color = cardAccent, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(
                         progress = { p.pct / 100f },
                         modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-                        color = Color(0xFFD0BCFF), trackColor = Color(0x33FFFFFF)
+                        color = cardAccent, trackColor = Color(0x33FFFFFF)
                     )
                 } else Text("No active progress", color = Color.Gray)
             }
@@ -165,10 +173,18 @@ fun ExpandedCardPanel(
                 } else {
                     "%.1f°C".format(CapsuleOverlay.chargeTempC.floatValue)
                 }
-                Text(
-                    "⚡ ${CapsuleOverlay.chargeType.value} — ${CapsuleOverlay.chargePercent.intValue}% ($tempStr)",
-                    color = Color.White, fontSize = 15.sp
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("⚡ ${CapsuleOverlay.chargeType.value} ($tempStr)", color = Color.White, fontSize = 14.sp)
+                        Text("${animChargePct}%", color = cardAccent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    }
+                    LinearProgressIndicator(
+                        progress = { (animChargePct / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                        color = cardAccent,
+                        trackColor = Color(0x33FFFFFF)
+                    )
+                }
             }
             CardType.FLASHLIGHT -> FlashCardContent()
             CardType.SHORTCUTS -> ShortcutsCardContent(ctx, settings, onCollapse)

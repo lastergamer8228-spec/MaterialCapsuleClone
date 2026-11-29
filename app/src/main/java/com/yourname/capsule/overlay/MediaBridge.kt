@@ -20,6 +20,8 @@ import com.yourname.capsule.service.CapsuleNotificationListener
 object MediaBridge {
     private var controllers: List<MediaController> = emptyList()
     private val registeredCallbacks = HashMap<String, Pair<MediaController, MediaController.Callback>>()
+    private var sessionManager: MediaSessionManager? = null
+    private var sessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     var nowPlaying: MutableState<TrackInfo?> = mutableStateOf(null)
     var excludedApps: Set<String> = emptySet()
 
@@ -45,6 +47,8 @@ object MediaBridge {
     }
 
     fun destroy() {
+        sessionsListener?.let { l -> runCatching { sessionManager?.removeOnActiveSessionsChangedListener(l) } }
+        sessionsListener = null
         registeredCallbacks.values.forEach { (ctrl, cb) ->
             runCatching { ctrl.unregisterCallback(cb) }
         }
@@ -54,20 +58,33 @@ object MediaBridge {
 
     fun init(ctx: Context) {
         destroy()
-        val msm = ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-        val listenerComponent = ComponentName(ctx, CapsuleNotificationListener::class.java)
-        try {
-            controllers = msm.getActiveSessions(listenerComponent).filterNot { excludedApps.contains(it.packageName) }
+        val appCtx = ctx.applicationContext
+        val msm = appCtx.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+        sessionManager = msm
+        val listenerComponent = ComponentName(appCtx, CapsuleNotificationListener::class.java)
+        fun bindControllers(list: List<MediaController>?) {
+            registeredCallbacks.values.forEach { (ctrl, cb) -> runCatching { ctrl.unregisterCallback(cb) } }
+            registeredCallbacks.clear()
+            controllers = (list ?: emptyList()).filterNot { excludedApps.contains(it.packageName) }
             controllers.forEach { c ->
                 val cb = object : MediaController.Callback() {
                     override fun onPlaybackStateChanged(state: PlaybackState?) { refresh(c) }
                     override fun onMetadataChanged(md: MediaMetadata?) { refresh(c) }
+                    override fun onSessionDestroyed() {
+                        if (nowPlaying.value?.pkg == c.packageName) nowPlaying.value = null
+                    }
                 }
                 c.registerCallback(cb)
                 registeredCallbacks[c.packageName] = c to cb
                 refresh(c)
             }
             if (controllers.isEmpty()) nowPlaying.value = null
+        }
+        try {
+            bindControllers(msm.getActiveSessions(listenerComponent))
+            val l = MediaSessionManager.OnActiveSessionsChangedListener { list -> bindControllers(list) }
+            sessionsListener = l
+            msm.addOnActiveSessionsChangedListener(l, listenerComponent)
         } catch (_: SecurityException) {
         }
     }

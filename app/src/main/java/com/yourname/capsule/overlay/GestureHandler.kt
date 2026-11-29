@@ -73,28 +73,30 @@ fun Modifier.capsuleGestures(isActiveCard: Boolean = false): Modifier = pointerI
         }
     )
 }.pointerInput(isActiveCard) {
-    var totalX = 0f
+    val touchSlop = viewConfiguration.touchSlop
     awaitEachGesture {
-        totalX = 0f
+        var totalX = 0f
+        var triggered = false
         awaitFirstDown(requireUnconsumed = false)
+        val thresh = GestureConfig.swipeThresholdPx.coerceIn(30f, 200f)
         var pressed: Boolean
         do {
             val e = awaitPointerEvent()
             totalX += e.changes.first().positionChange().x
+            if (kotlin.math.abs(totalX) > touchSlop) {
+                e.changes.forEach { it.consume() }
+            }
+            if (!triggered && kotlin.math.abs(totalX) >= thresh) {
+                triggered = true
+                GestureConfig.onTriggerRipple?.invoke()
+                if (totalX < 0f) {
+                    GestureRunner.run(if (isActiveCard) GestureConfig.onActiveSwipeLeft else GestureConfig.onSwipeLeft)
+                } else {
+                    GestureRunner.run(if (isActiveCard) GestureConfig.onActiveSwipeRight else GestureConfig.onSwipeRight)
+                }
+            }
             pressed = e.changes.any { it.pressed }
-            e.changes.forEach { it.consume() }
         } while (pressed)
-        val thresh = GestureConfig.swipeThresholdPx.coerceIn(30f, 200f)
-        when {
-            totalX < -thresh -> {
-                GestureConfig.onTriggerRipple?.invoke()
-                GestureRunner.run(if (isActiveCard) GestureConfig.onActiveSwipeLeft else GestureConfig.onSwipeLeft)
-            }
-            totalX > thresh -> {
-                GestureConfig.onTriggerRipple?.invoke()
-                GestureRunner.run(if (isActiveCard) GestureConfig.onActiveSwipeRight else GestureConfig.onSwipeRight)
-            }
-        }
     }
 }
 
